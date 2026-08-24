@@ -177,6 +177,27 @@ export default async function PropertyDetailPage({ params }: Props) {
             </div>
           )}
 
+          {/* Walkthrough video — sits right under the headline facts, where a
+              buyer looks next. preload="metadata" so a 50 MB file costs one
+              range request until they actually press play. */}
+          {property.videoUrl && (
+            <Card className="p-5">
+              <h2 className="text-sm font-semibold text-slate-700 mb-4">Property walkthrough</h2>
+              <video
+                controls
+                preload="metadata"
+                playsInline
+                className="w-full rounded-xl bg-slate-900 aspect-video"
+                src={property.videoUrl}
+              >
+                Your browser cannot play this video.
+              </video>
+              <p className="text-xs text-slate-400 mt-2">
+                Posted by the seller. Not a substitute for visiting in person.
+              </p>
+            </Card>
+          )}
+
           {/* Property details (branched) */}
           <Card className="p-5">
             <h2 className="text-sm font-semibold text-slate-700 mb-4">Property details</h2>
