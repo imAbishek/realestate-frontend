@@ -33,8 +33,12 @@ export default function SavedPage() {
     <div className="min-h-screen bg-slate-50">
       <div className="max-w-7xl mx-auto px-4 py-10">
         <div className="mb-8">
-          <h1 className="text-2xl font-semibold text-slate-900">Saved properties</h1>
-          <p className="text-slate-500 text-sm mt-1">Listings you&apos;ve hearted</p>
+          <h1 className="text-2xl font-bold text-slate-900">Saved properties</h1>
+          <p className="text-slate-500 text-sm mt-1">
+            {data && data.totalElements > 0
+              ? `${data.totalElements} ${data.totalElements === 1 ? 'listing' : 'listings'} you've hearted`
+              : "Listings you've hearted"}
+          </p>
           <div className="w-8 h-[3px] rounded bg-accent-400 mt-3" />
         </div>
 

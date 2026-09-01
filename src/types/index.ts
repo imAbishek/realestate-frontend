@@ -12,6 +12,8 @@ export type UserRole        = 'BUYER' | 'SELLER' | 'AGENT' | 'ADMIN'
 export type ListedBy          = 'OWNER' | 'PROMOTER' | 'AGENT'
 export type ApprovalAuthority = 'DTCP' | 'CMDA' | 'TNHB' | 'CMA' | 'RERA' | 'LOCAL' | 'OTHER' | 'NONE'
 export type OwnershipType     = 'SINGLE' | 'JOINT' | 'GIFT' | 'INHERITED' | 'COMPANY' | 'TRUST'
+/** Intended use of a PLOT listing — propertyType's single PLOT value cannot carry it (backend V21). */
+export type PlotUse           = 'RESIDENTIAL' | 'COMMERCIAL' | 'INDUSTRIAL'
 export type SoilType          = 'RED' | 'BLACK' | 'ALLUVIAL' | 'LATERITE' | 'SANDY' | 'CLAY' | 'LOAM' | 'OTHER'
 export type WaterSource       = 'BOREWELL' | 'OPEN_WELL' | 'CANAL' | 'RIVER' | 'RAIN_FED' | 'NONE'
 export type ElectricService   = 'AVAILABLE_3PHASE' | 'AVAILABLE_1PHASE' | 'AGRI_CONNECTION' | 'NONE'
@@ -71,6 +73,11 @@ export interface PropertyDetail {
   floorNumber: number | null; areaSqft: number; carpetAreaSqft: number | null
   furnishing: FurnishingStatus; facing: string | null; ageOfProperty: number | null
   availableFrom: string | null; parkingAvailable: boolean
+  /** Null when the seller gave no count. Display rule: parkingCount ?? (parkingAvailable ? 1 : 0). */
+  parkingCount: number | null
+  possessionStatus: PossessionStatus | null
+  /** Human-readable listing reference, e.g. "PF000100001". Server-assigned. */
+  referenceCode: string | null
   preferredTenant: PreferredTenant | null
   addressLine: string | null
   /** Six-digit PIN. Null on listings posted before it was collected (V16). */
@@ -91,6 +98,8 @@ export interface PropertyDetail {
   plotLengthFt: number | null; plotBreadthFt: number | null; plotAreaCents: number | null; roadWidthFt: number | null
   boundaryWall: boolean | null; cornerPlot: boolean | null
   approvalAuthority: ApprovalAuthority | null; ownershipType: OwnershipType | null
+  /** PLOT listings only. Null on everything else — never default it to RESIDENTIAL. */
+  plotUse: PlotUse | null
   soilType: SoilType | null; waterSource: WaterSource | null; hasWell: boolean | null
   electricService: ElectricService | null; cropCurrentlyGrown: string | null; fenced: boolean | null
   promoterProjectName: string | null; promoterYearsExperience: number | null
@@ -158,4 +167,86 @@ export interface SiteVisitBooking {
   cancelledBy: CancelledBy | null
   createdAt: string
   updatedAt: string
+}
+
+/** Body of POST /properties — mirrors the backend PropertyCreateRequest DTO. */
+export interface PropertyCreateRequest {
+  title: string
+  description?: string
+  listingType: ListingType
+  propertyType: PropertyType
+  localityId: string
+  price: number
+  priceUnit?: PriceUnit
+  priceNegotiable?: boolean
+  securityDeposit?: number | null
+  bedrooms?: number | null
+  bathrooms?: number | null
+  balconies?: number | null
+  totalFloors?: number | null
+  floorNumber?: number | null
+  areaSqft: number
+  carpetAreaSqft?: number | null
+  furnishing?: FurnishingStatus
+  facing?: string | null
+  ageOfProperty?: number | null
+  availableFrom?: string | null
+  parkingAvailable?: boolean
+  parkingCount?: number
+  possessionStatus?: PossessionStatus
+  preferredTenant?: PreferredTenant | null
+  addressLine?: string
+  pincode?: string
+  latitude?: number | null
+  longitude?: number | null
+  amenityIds?: string[]
+  // Phase B extensions
+  listedBy?: ListedBy
+  plotLengthFt?: number | null
+  plotBreadthFt?: number | null
+  plotAreaCents?: number | null
+  roadWidthFt?: number | null
+  boundaryWall?: boolean | null
+  cornerPlot?: boolean | null
+  approvalAuthority?: ApprovalAuthority | null
+  ownershipType?: OwnershipType | null
+  plotUse?: PlotUse | null
+  soilType?: SoilType | null
+  waterSource?: WaterSource | null
+  hasWell?: boolean | null
+  electricService?: ElectricService | null
+  cropCurrentlyGrown?: string | null
+  fenced?: boolean | null
+  promoterProjectName?: string | null
+  promoterYearsExperience?: number | null
+  promoterTotalProjects?: number | null
+  promoterCitiesActive?: string | null
+  promoterReraId?: string | null
+}
+
+/**
+ * The signed-in user's own account — GET/PATCH /users/me.
+ *
+ * Distinct from the public profile: this one carries email and phone and is
+ * only ever fetched for the authenticated principal.
+ */
+export interface Me {
+  id: string
+  name: string
+  email: string
+  phone: string | null
+  role: UserRole
+  profilePhotoUrl: string | null
+  isEmailVerified: boolean
+  memberSince: string
+  /** Send the "someone enquired about your listing" email? */
+  notifyEmailInquiries: boolean
+}
+
+/** Partial update of the signed-in account. An omitted key means "leave it alone". */
+export interface UpdateMeRequest {
+  name?: string
+  /** 10-digit Indian mobile, or '' to clear it. */
+  phone?: string
+  notifyEmailInquiries?: boolean
 }

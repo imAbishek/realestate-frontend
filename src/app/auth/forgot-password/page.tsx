@@ -1,7 +1,7 @@
 'use client'
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -17,14 +17,18 @@ type FormData = z.infer<typeof schema>
 
 const inputCls = 'w-full px-4 py-2.5 text-sm border border-slate-200 rounded-xl outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-50 transition-colors'
 
-export default function ForgotPasswordPage() {
+function ForgotPasswordContent() {
   const router = useRouter()
+  // /settings sends the signed-in user's address so "Change password" does not
+  // ask them to retype an email the app already knows.
+  const prefill = useSearchParams().get('email') ?? ''
   const [loading, setLoading] = useState(false)
   const [sent, setSent] = useState(false)
   const [sentEmail, setSentEmail] = useState('')
 
   const { register, handleSubmit, formState: { errors } } = useForm<FormData>({
     resolver: zodResolver(schema),
+    defaultValues: { email: prefill },
   })
 
   async function onSubmit(data: FormData) {
@@ -101,5 +105,14 @@ export default function ForgotPasswordPage() {
         <Link href="/auth/login" className="text-brand-600 font-medium hover:underline">Sign in</Link>
       </p>
     </Card>
+  )
+}
+
+// useSearchParams needs a Suspense boundary or the route cannot be prerendered.
+export default function ForgotPasswordPage() {
+  return (
+    <Suspense fallback={<Card className="p-8"><div className="h-40 animate-pulse rounded-xl bg-slate-50" /></Card>}>
+      <ForgotPasswordContent />
+    </Suspense>
   )
 }

@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState, useEffect, useRef } from 'react'
 import { useAuthStore } from '@/store/authStore'
-import { Menu, X, LogOut, PlusCircle, LayoutDashboard, Heart, ChevronDown, User } from 'lucide-react'
+import { Menu, X, LogOut, PlusCircle, LayoutDashboard, Heart, ChevronDown, Settings, User } from 'lucide-react'
 import NotificationsBell from './NotificationsBell'
 
 const NAV_LINKS: [string, string][] = [
@@ -77,6 +77,10 @@ export default function Navbar() {
                       className="flex items-center gap-2 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50">
                       <PlusCircle size={14} /> Post property
                     </Link>
+                    <Link href="/settings" onClick={() => setDropOpen(false)}
+                      className="flex items-center gap-2 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50">
+                      <Settings size={14} /> Settings
+                    </Link>
                     {user.role === 'ADMIN' && (
                       <Link href="/admin" onClick={() => setDropOpen(false)}
                         className="flex items-center gap-2 px-4 py-2 text-sm text-brand-600 hover:bg-slate-50">
@@ -114,6 +118,7 @@ export default function Navbar() {
             <>
               <Link href="/dashboard" className="block py-2 text-sm text-white/90" onClick={() => setMenuOpen(false)}>My listings</Link>
               <Link href="/saved" className="block py-2 text-sm text-white/90" onClick={() => setMenuOpen(false)}>Saved</Link>
+              <Link href="/settings" className="block py-2 text-sm text-white/90" onClick={() => setMenuOpen(false)}>Settings</Link>
               <button onClick={handleLogout} className="block py-2 text-sm text-red-300 w-full text-left">Logout</button>
             </>
           ) : _hasHydrated ? (

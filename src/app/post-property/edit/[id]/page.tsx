@@ -1,508 +1,482 @@
 'use client'
-import { useState, useEffect, Fragment } from 'react'
-import { useRouter, useParams } from 'next/navigation'
-import { useForm, useWatch, Controller } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useParams, useRouter } from 'next/navigation'
+import { AlertCircle, ArrowLeft, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { propertyApi, searchApi } from '@/lib/api'
 import { useAuthStore } from '@/store/authStore'
-import Select from '@/components/ui/Select'
-import type { City, Locality, PropertyDetail, PropertyImage } from '@/types'
-import { Upload, X, AlertCircle } from 'lucide-react'
-import LocationPicker from '@/components/map/LocationPicker'
-
-const TENANT_OPTIONS: { value: 'FAMILY' | 'BACHELOR_MEN' | 'BACHELOR_WOMEN' | 'ANYONE'; label: string }[] = [
-  { value: 'FAMILY',         label: 'Family' },
-  { value: 'BACHELOR_MEN',   label: 'Bachelors (Men)' },
-  { value: 'BACHELOR_WOMEN', label: 'Bachelors (Women)' },
-  { value: 'ANYONE',         label: 'Anyone' },
-]
-
-// Presentational label/error wrapper — declared at module scope so it keeps a stable
-// identity across renders (a component defined inside render resets its subtree each pass).
-function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <label className="block text-sm font-medium text-slate-700 mb-1.5">{label}</label>
-      {children}
-      {error && <p className="text-xs text-red-500 mt-1">{error}</p>}
-    </div>
-  )
-}
-
-const schema = z.object({
-  title:            z.string().min(1, 'Title is required'),
-  description:      z.string().optional(),
-  listingType:      z.enum(['SALE','RENT','PG']),
-  propertyType:     z.enum(['APARTMENT','INDEPENDENT_HOUSE','VILLA','PLOT','COMMERCIAL_OFFICE','COMMERCIAL_SHOP','BUILDER_FLOOR','PG_HOSTEL','AGRICULTURAL_LAND','WAREHOUSE']),
-  localityId:       z.string().uuid('Please select a locality'),
-  price:            z.number({ invalid_type_error: 'Enter a valid price' }).positive('Price must be greater than 0'),
-  priceUnit:        z.enum(['TOTAL','PER_MONTH','PER_SQFT']).optional(),
-  priceNegotiable:  z.boolean().optional(),
-  bedrooms:         z.number().int().min(0).max(20).optional(),
-  bathrooms:        z.number().int().min(0).max(20).optional(),
-  areaSqft:         z.number().positive('Area must be greater than 0'),
-  furnishing:       z.enum(['UNFURNISHED','SEMI_FURNISHED','FULLY_FURNISHED']).optional(),
-  parkingAvailable: z.boolean().optional(),
-  preferredTenant:  z.enum(['FAMILY','BACHELOR_MEN','BACHELOR_WOMEN','ANYONE']).optional(),
-  addressLine:      z.string().min(1, 'Full address is required'),
-  latitude:         z.number().optional(),
-  longitude:        z.number().optional(),
-})
-type FormData = z.infer<typeof schema>
-
-const STEPS = ['Basic info', 'Location', 'Details', 'Photos']
+import ConfirmDialog from '@/components/ui/ConfirmDialog'
+import { PostFormProvider } from '@/components/post/fields'
+import StepSellerType from '@/components/post/StepSellerType'
+import StepListingType from '@/components/post/StepListingType'
+import StepPropertyDetails from '@/components/post/StepPropertyDetails'
+import StepLocation from '@/components/post/StepLocation'
+import StepFeatures from '@/components/post/StepFeatures'
+import StepPhotos from '@/components/post/StepPhotos'
+import StepDocuments from '@/components/post/StepDocuments'
+import StepPreview from '@/components/post/StepPreview'
+import {
+  STEP_TITLES, TOTAL_STEPS, buildCreateRequest, firstIncompleteStep, hasErrors,
+  initialWizardState, stateFromDetail, validateStep,
+  type FieldErrors, type WizardState,
+} from '@/lib/postWizard'
+import { cn } from '@/lib/utils'
+import type {
+  Amenity, City, Locality, PropertyDetail, PropertyDocument, PropertyImage,
+} from '@/types'
 
 const STATUS_LABELS: Record<string, { label: string; cls: string }> = {
-  ACTIVE:         { label: 'Active',       cls: 'bg-green-50 text-green-700 border-green-200' },
-  PENDING_REVIEW: { label: 'Under review', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
-  REJECTED:       { label: 'Rejected',     cls: 'bg-red-50 text-red-700 border-red-200' },
-  DRAFT:          { label: 'Draft',        cls: 'bg-slate-50 text-slate-500 border-slate-200' },
+  ACTIVE:         { label: 'Active',        cls: 'bg-green-50 text-green-700 border-green-200' },
+  PENDING_REVIEW: { label: 'Under review',  cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+  REJECTED:       { label: 'Rejected',      cls: 'bg-red-50   text-red-700   border-red-200' },
+  EXPIRED:        { label: 'Expired',       cls: 'bg-slate-50 text-slate-500 border-slate-200' },
+  DRAFT:          { label: 'Draft',         cls: 'bg-slate-50 text-slate-500 border-slate-200' },
+  SOLD_RENTED:    { label: 'Sold / Rented', cls: 'bg-brand-50 text-brand-800 border-brand-200' },
 }
 
+/**
+ * Edit an existing listing — the same eight-step wizard as
+ * `post-property/page.tsx`, seeded from the saved listing.
+ *
+ * The differences from creating are all consequences of the listing already
+ * existing:
+ *  - state comes from `stateFromDetail`, so an edit that touches one field
+ *    re-sends the rest unchanged instead of nulling it;
+ *  - photos, the video and documents already on the server are shown beside the
+ *    pickers and deleted through their own endpoints — a `File` cannot be
+ *    rebuilt from a URL, so they can never join the wizard's own lists;
+ *  - there is no draft. A draft exists to survive leaving a form that has no
+ *    server-side record yet; this one has had one since the day it was posted.
+ */
 export default function EditPropertyPage() {
-  const router            = useRouter()
-  const { id }            = useParams<{ id: string }>()
+  const router = useRouter()
+  const { id } = useParams<{ id: string }>()
   const { isLoggedIn, _hasHydrated } = useAuthStore()
 
-  const [step,           setStep]           = useState(0)
-  const [cities,         setCities]         = useState<City[]>([])
-  const [localities,     setLocalities]     = useState<Locality[]>([])
-  const [cityId,         setCityId]         = useState('')
-  const [property,       setProperty]       = useState<PropertyDetail | null>(null)
-  const [existingImages, setExistingImages] = useState<PropertyImage[]>([])
-  const [newImages,         setNewImages]         = useState<File[]>([])
-  const [newImagePreviews,  setNewImagePreviews]  = useState<string[]>([])
+  const [step, setStep] = useState(1)
+  const [state, setState] = useState<WizardState>(initialWizardState)
+  const [errors, setErrors] = useState<FieldErrors>({})
+  const [fetching, setFetching] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
+  const [submitLabel, setSubmitLabel] = useState('Save changes')
 
-  // Builds object URLs for the newly selected files and revokes them on cleanup — this is an
-  // imperative browser-resource side effect, so it must live in an effect (not derived state).
+  const [property, setProperty] = useState<PropertyDetail | null>(null)
+  const [savedImages, setSavedImages] = useState<PropertyImage[]>([])
+  const [savedVideoUrl, setSavedVideoUrl] = useState<string | null>(null)
+  const [savedDocuments, setSavedDocuments] = useState<PropertyDocument[]>([])
+
+  const [cities, setCities] = useState<City[]>([])
+  const [localities, setLocalities] = useState<Locality[]>([])
+  const [localitiesLoading, setLocalitiesLoading] = useState(false)
+  const [amenities, setAmenities] = useState<Amenity[]>([])
+  const [amenitiesLoading, setAmenitiesLoading] = useState(true)
+
+  const [leaveOpen, setLeaveOpen] = useState(false)
+
+  /** Object URLs owned by this page — revoked when it unmounts. */
+  const liveImages = useRef<WizardState['images']>([])
+
+  const set = useCallback(<K extends keyof WizardState>(key: K, v: WizardState[K]) => {
+    setState(s => ({ ...s, [key]: v }))
+    setErrors(e => {
+      if (!(key in e)) return e
+      const next = { ...e }
+      delete next[key as string]
+      return next
+    })
+  }, [])
+
+  // ── Auth gate ─────────────────────────────────────────────
   useEffect(() => {
-    const urls = newImages.map(f => URL.createObjectURL(f))
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setNewImagePreviews(urls)
-    return () => urls.forEach(url => URL.revokeObjectURL(url))
-  }, [newImages])
-  const [fetching,       setFetching]       = useState(true)
-  const [loading,        setLoading]        = useState(false)
+    if (_hasHydrated && !isLoggedIn) router.push('/auth/login')
+  }, [_hasHydrated, isLoggedIn, router])
 
-  const { register, handleSubmit, control, setValue, trigger, reset, formState: { errors } } = useForm<FormData>({
-    resolver: zodResolver(schema),
-    defaultValues: { listingType: 'SALE', propertyType: 'APARTMENT', priceUnit: 'TOTAL', furnishing: 'UNFURNISHED', parkingAvailable: false, priceNegotiable: false },
-  })
-  const listingType = useWatch({ control, name: 'listingType' })
-  const latitude    = useWatch({ control, name: 'latitude' })
-  const longitude   = useWatch({ control, name: 'longitude' })
-  const preferredTenant = useWatch({ control, name: 'preferredTenant' })
-
-  useEffect(() => { if (_hasHydrated && !isLoggedIn) router.push('/auth/login') }, [_hasHydrated, isLoggedIn, router])
-
-  // Load cities once
-  useEffect(() => { searchApi.cities().then(r => setCities(r.data)) }, [])
-
-  // Load property and pre-fill form
+  // ── Reference data ────────────────────────────────────────
   useEffect(() => {
-    if (!_hasHydrated || !id) return
-    propertyApi.getMyById(id)
-      .then(async r => {
-        const p = r.data
-        setProperty(p)
-        setExistingImages(p.images)
+    let alive = true
+    searchApi.amenities()
+      .then(r => { if (alive) setAmenities(r.data) })
+      .catch(() => { if (alive) setAmenities([]) })
+      .finally(() => { if (alive) setAmenitiesLoading(false) })
+    return () => { alive = false }
+  }, [])
 
-        // Find city by slug
-        const citiesRes = await searchApi.cities()
-        const city = citiesRes.data.find(c => c.slug === p.citySlug)
+  // ── The listing itself ────────────────────────────────────
+  useEffect(() => {
+    if (!_hasHydrated || !isLoggedIn || !id) return
+    let alive = true
+    ;(async () => {
+      try {
+        const { data: p } = await propertyApi.getMyById(id)
+        // The listing names its city and locality by slug; the wizard works in
+        // ids, so both lists have to be resolved before the state is built.
+        const { data: cityList } = await searchApi.cities()
+        const city = cityList.find(c => c.slug === p.citySlug) ?? null
+        let locs: Locality[] = []
         if (city) {
-          setCityId(city.id)
-          // Load localities for this city, find by slug
-          const locRes = await searchApi.localities(city.id)
-          setLocalities(locRes.data)
-          const loc = locRes.data.find(l => l.slug === p.localitySlug)
-
-          // Pre-fill form with all existing data
-          reset({
-            title:            p.title,
-            description:      p.description ?? '',
-            listingType:      p.listingType,
-            propertyType:     p.propertyType,
-            localityId:       loc?.id ?? '',
-            price:            p.price,
-            priceUnit:        p.priceUnit,
-            priceNegotiable:  p.priceNegotiable,
-            bedrooms:         p.bedrooms ?? undefined,
-            bathrooms:        p.bathrooms ?? undefined,
-            areaSqft:         p.areaSqft,
-            furnishing:       p.furnishing ?? 'UNFURNISHED',
-            parkingAvailable: p.parkingAvailable,
-            preferredTenant:  p.preferredTenant ?? undefined,
-            addressLine:      p.addressLine ?? '',
-            latitude:         p.latitude ?? undefined,
-            longitude:        p.longitude ?? undefined,
-          })
+          try { locs = (await searchApi.localities(city.id)).data } catch { locs = [] }
         }
-      })
-      .catch(() => { toast.error('Failed to load property'); router.push('/dashboard') })
-      .finally(() => setFetching(false))
-  }, [_hasHydrated, id, reset, router])
+        const locality = locs.find(l => l.slug === p.localitySlug) ?? null
+        if (!alive) return
 
-  // Reload localities when city changes manually
-  useEffect(() => {
-    if (cityId) searchApi.localities(cityId).then(r => setLocalities(r.data))
-  }, [cityId])
-
-  async function onSubmit(data: FormData) {
-    // A listing must keep at least one photo.
-    if (existingImages.length + newImages.length === 0) {
-      toast.error('Add at least one photo of the property')
-      setStep(3)
-      return
-    }
-    setLoading(true)
-    try {
-      await propertyApi.update(id, data)
-
-      // Upload any new images
-      for (let i = 0; i < newImages.length; i++) {
-        await propertyApi.uploadImage(id, newImages[i], existingImages.length === 0 && i === 0)
+        setCities(cityList)
+        setLocalities(locs)
+        setProperty(p)
+        setSavedImages(p.images)
+        setSavedVideoUrl(p.videoUrl)
+        setSavedDocuments(p.documents ?? [])
+        setState(stateFromDetail(p, locality?.id ?? null, city?.id ?? null))
+      } catch {
+        if (!alive) return
+        toast.error('Failed to load property')
+        router.push('/dashboard')
+      } finally {
+        if (alive) setFetching(false)
       }
+    })()
+    return () => { alive = false }
+  }, [_hasHydrated, isLoggedIn, id, router])
 
-      toast.success('Listing updated! Changes will be reviewed shortly.')
-      router.push('/dashboard')
-    } catch (err: unknown) {
-      const data = (err as { response?: { data?: { message?: string; fieldErrors?: Record<string, string> } } })?.response?.data
-      const msg = data?.message || (data?.fieldErrors ? Object.values(data.fieldErrors)[0] : null)
-      toast.error(msg || 'Failed to update listing. Please try again.')
-    } finally {
-      setLoading(false)
-    }
-  }
+  /** Localities follow the chosen city once the seller changes it. */
+  const cityId = state.cityId
+  useEffect(() => {
+    if (!cityId || fetching) return
+    let alive = true
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLocalitiesLoading(true)
+    searchApi.localities(cityId)
+      .then(r => { if (alive) setLocalities(r.data) })
+      .catch(() => { if (alive) setLocalities([]) })
+      .finally(() => { if (alive) setLocalitiesLoading(false) })
+    return () => { alive = false }
+  }, [cityId, fetching])
 
-  async function handleDeleteExistingImage(imageId: string) {
+  useEffect(() => { liveImages.current = state.images }, [state.images])
+  useEffect(() => () => {
+    liveImages.current.forEach(img => URL.revokeObjectURL(img.previewUrl))
+  }, [])
+
+  // ── Saved-media deletions — these hit the server immediately ──
+  // A photo removed here is gone whether or not the seller goes on to save the
+  // form; that is what the delete endpoints do, and pretending otherwise would
+  // mean holding a "pending deletions" list that a browser refresh discards.
+  const deleteSavedImage = async (imageId: string) => {
     try {
       await propertyApi.deleteImage(id, imageId)
-      setExistingImages(prev => prev.filter(img => img.id !== imageId))
+      setSavedImages(prev => prev.filter(i => i.id !== imageId))
       toast.success('Photo removed')
-    } catch {
-      toast.error('Could not remove photo')
+    } catch { toast.error('Could not remove photo') }
+  }
+
+  /**
+   * Promote a saved photo to cover. Server-side and immediate, like the
+   * deletions above — there is no local flag to defer, and the response is the
+   * authoritative flag set.
+   */
+  const makeSavedCover = async (imageId: string) => {
+    try {
+      await propertyApi.setPrimaryImage(id, imageId)
+      setSavedImages(prev => prev.map(i => ({ ...i, isPrimary: i.id === imageId })))
+      toast.success('Cover photo updated')
+    } catch { toast.error('Could not change the cover photo') }
+  }
+
+  const deleteSavedVideo = async () => {
+    try {
+      await propertyApi.deleteVideo(id)
+      setSavedVideoUrl(null)
+      toast.success('Video removed')
+    } catch { toast.error('Could not remove video') }
+  }
+
+  const deleteSavedDocument = async (documentId: string) => {
+    try {
+      await propertyApi.deleteDocument(id, documentId)
+      setSavedDocuments(prev => prev.filter(d => d.id !== documentId))
+      toast.success('Document removed')
+    } catch { toast.error('Could not remove document') }
+  }
+
+  // ── Navigation ────────────────────────────────────────────
+  const validateOpts = { savedImageCount: savedImages.length }
+  const scrollTop = () => window.scrollTo({ top: 0, behavior: 'auto' })
+
+  const scrollToFirstError = (errs: FieldErrors) => {
+    const nodes = Object.keys(errs)
+      .map(k => document.querySelector<HTMLElement>(`[data-field="${k}"]`))
+      .filter((n): n is HTMLElement => !!n)
+    if (!nodes.length) return
+    nodes.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+    nodes[0].scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+
+  const goNext = () => {
+    const errs = validateStep(step, state, validateOpts)
+    if (hasErrors(errs)) {
+      setErrors(errs)
+      setTimeout(() => scrollToFirstError(errs), 0)
+      return
+    }
+    if (step >= TOTAL_STEPS) return
+    setErrors({})
+    setStep(step + 1)
+    scrollTop()
+  }
+
+  const goBack = () => {
+    if (step <= 1) { setLeaveOpen(true); return }
+    setErrors({})
+    setStep(step - 1)
+    scrollTop()
+  }
+
+  const jumpTo = (target: number) => { setErrors({}); setStep(target); scrollTop() }
+
+  // ── Save ──────────────────────────────────────────────────
+  const save = async () => {
+    const incomplete = firstIncompleteStep(state, validateOpts)
+    if (incomplete) {
+      const stepErrors = validateStep(incomplete, state, validateOpts)
+      const first = Object.values(stepErrors)[0] ?? 'Please review your listing.'
+      toast.error(`Step ${incomplete}: ${first}`)
+      setStep(incomplete)
+      setErrors(stepErrors)
+      scrollTop()
+      return
+    }
+    const errs = validateStep(TOTAL_STEPS, state, validateOpts)
+    if (hasErrors(errs)) {
+      setErrors(errs)
+      setTimeout(() => scrollToFirstError(errs), 0)
+      return
+    }
+
+    setSubmitting(true)
+    setSubmitLabel('Saving changes…')
+    try {
+      await propertyApi.update(id, buildCreateRequest(state))
+
+      let uploaded = 0
+      // Only promote a new photo to cover when the listing has none left —
+      // otherwise editing the title would silently reshuffle the gallery.
+      let coverSet = savedImages.length > 0
+      for (let i = 0; i < state.images.length; i++) {
+        setSubmitLabel(`Uploading photos ${i + 1}/${state.images.length}`)
+        try {
+          await propertyApi.uploadImage(id, state.images[i].file, !coverSet)
+          coverSet = true
+          uploaded++
+        } catch {
+          // skip one bad image, keep going — a partial gallery beats a lost edit
+        }
+      }
+
+      let videoFailed = false
+      if (state.video) {
+        setSubmitLabel('Uploading video…')
+        try {
+          await propertyApi.uploadVideo(id, state.video.file)
+        } catch { videoFailed = true }
+      }
+
+      setSubmitLabel('Finishing up…')
+      for (const doc of state.documents) {
+        try {
+          await propertyApi.uploadDocument(id, doc.file, doc.docType, doc.label)
+        } catch {
+          // documents are optional — never block a saved edit on one
+        }
+      }
+
+      const shortfall = state.images.length - uploaded
+      const problems: string[] = []
+      if (shortfall > 0) problems.push(`${shortfall} photo${shortfall === 1 ? '' : 's'}`)
+      if (videoFailed) problems.push('the video')
+
+      toast.success(
+        problems.length
+          ? `Listing saved, but ${problems.join(' and ')} could not be uploaded — try again from this page.`
+          : 'Listing updated. Changes go live after a quick review.',
+        { duration: 6000 },
+      )
+      router.push('/dashboard')
+    } catch (e: unknown) {
+      toast.error(extractError(e) ?? 'Could not save the listing. Please try again.')
+    } finally {
+      setSubmitting(false)
+      setSubmitLabel('Save changes')
     }
   }
 
-  function handleNewImageDrop(e: React.ChangeEvent<HTMLInputElement>) {
-    if (!e.target.files) return
-    const maxNew = 20 - existingImages.length
-    const files = Array.from(e.target.files).slice(0, maxNew - newImages.length)
-    setNewImages(prev => [...prev, ...files])
-  }
-
-  const inputCls  = "w-full px-4 py-2.5 text-sm border border-slate-200 rounded-xl outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-50"
-
-  if (fetching) {
+  // ── Render ────────────────────────────────────────────────
+  if (!_hasHydrated || fetching) {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-10">
-        <div className="space-y-4">
-          <div className="h-8 bg-slate-100 rounded-xl animate-pulse w-48" />
-          <div className="h-4 bg-slate-100 rounded animate-pulse w-72" />
-          <div className="h-14 bg-slate-100 rounded-2xl animate-pulse mt-8" />
-          <div className="h-64 bg-slate-100 rounded-2xl animate-pulse" />
+      <div className="min-h-screen bg-slate-50">
+        <div className="max-w-3xl mx-auto px-4 py-10 space-y-4">
+          <div className="h-8 w-48 rounded-xl bg-slate-100 animate-pulse" />
+          <div className="h-4 w-72 rounded bg-slate-100 animate-pulse" />
+          <div className="h-14 rounded-2xl bg-slate-100 animate-pulse mt-8" />
+          <div className="h-64 rounded-2xl bg-slate-100 animate-pulse" />
         </div>
       </div>
     )
   }
+  if (!isLoggedIn) return null
 
+  const selectedLocality = localities.find(l => l.id === state.localityId) ?? null
+  const isLast = step === TOTAL_STEPS
   const statusConf = property ? (STATUS_LABELS[property.status] ?? STATUS_LABELS.DRAFT) : null
+  const cover = savedImages.find(i => i.isPrimary) ?? savedImages[0] ?? null
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-10">
-
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4 mb-2 flex-wrap">
-        <div>
-          <h1 className="text-2xl font-semibold text-slate-900">Edit listing</h1>
-          {property && <p className="text-sm text-slate-500 mt-1 truncate max-w-sm">{property.title}</p>}
+    <div className="min-h-screen bg-slate-50 pb-32">
+      {/* Brand header — same bar as posting, retitled */}
+      <div className="bg-brand-600">
+        <div className="max-w-3xl mx-auto px-4 py-4 flex items-center justify-between gap-4">
+          <button type="button" onClick={goBack} aria-label="Back" className="text-white">
+            <ArrowLeft size={22} />
+          </button>
+          <div className="text-center min-w-0">
+            <p className="text-base font-bold text-white leading-5">Edit Listing</p>
+            <p className="text-[11px] text-white/70 mt-px truncate">
+              Step {step} of {TOTAL_STEPS} · {STEP_TITLES[step]}
+            </p>
+          </div>
+          <button type="button" onClick={() => setLeaveOpen(true)} aria-label="Close" className="text-white">
+            <X size={22} />
+          </button>
         </div>
-        {statusConf && (
-          <span className={`text-xs font-medium px-3 py-1 rounded-full border ${statusConf.cls}`}>
-            {statusConf.label}
-          </span>
-        )}
+      </div>
+      <div className="h-[3px] bg-slate-200">
+        <div className="h-full bg-accent-400 transition-all" style={{ width: `${(step / TOTAL_STEPS) * 100}%` }} />
       </div>
 
-      {/* Re-review notice */}
-      <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-8 text-sm text-amber-800">
-        <AlertCircle size={15} className="shrink-0 mt-0.5" />
-        <span>Saving changes will re-submit your listing for admin review before it goes live again.</span>
-      </div>
+      {/* Step rail — desktop only. Every step is reachable here: unlike posting,
+          the listing is already complete, so there is no forward step the
+          seller has not "earned" yet. */}
+      <nav className="hidden md:block bg-white border-b border-slate-100">
+        <ol className="max-w-3xl mx-auto px-4 py-3 flex items-center gap-1">
+          {Array.from({ length: TOTAL_STEPS }, (_, i) => i + 1).map(n => (
+            <li key={n} className="flex-1 min-w-0">
+              <button type="button" onClick={() => jumpTo(n)} className="w-full text-left group">
+                <span className={cn('block h-1 rounded-full transition-colors',
+                  n < step ? 'bg-brand-600' : n === step ? 'bg-accent-400' : 'bg-slate-200')} />
+                <span className={cn('block text-[11px] mt-1.5 truncate',
+                  n === step ? 'text-brand-600 font-bold' : 'text-slate-500 font-medium group-hover:text-brand-600')}>
+                  {STEP_TITLES[n]}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      </nav>
 
-      {/* Step progress */}
-      <div className="flex items-start mb-10">
-        {STEPS.map((s, i) => (
-          <Fragment key={s}>
-            <button type="button" onClick={() => setStep(i)}
-              className="flex flex-col items-center group">
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-medium transition-colors
-                ${i < step ? 'bg-green-500 text-white group-hover:bg-green-600' : i === step ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-400 group-hover:bg-slate-200'}`}>
-                {i < step ? '✓' : i + 1}
-              </div>
-              <span className={`text-xs mt-1.5 whitespace-nowrap ${i === step ? 'text-brand-600 font-medium' : i < step ? 'text-green-600 group-hover:underline' : 'text-slate-400 group-hover:text-slate-600'}`}>{s}</span>
-            </button>
-            {i < STEPS.length - 1 && (
-              <div className={`flex-1 h-0.5 mt-4 mx-2 ${i < step ? 'bg-green-400' : 'bg-slate-200'}`} />
+      <main className="max-w-3xl mx-auto px-4 py-6">
+        {/* What is being edited, and what saving costs */}
+        <div className="flex items-start justify-between gap-4 flex-wrap mb-3">
+          <p className="text-sm text-slate-500 truncate max-w-sm">
+            {property?.title}
+            {property?.referenceCode && <span className="text-slate-400"> · {property.referenceCode}</span>}
+          </p>
+          {statusConf && (
+            <span className={`text-xs font-medium px-3 py-1 rounded-full border ${statusConf.cls}`}>
+              {statusConf.label}
+            </span>
+          )}
+        </div>
+        <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-5 text-sm text-amber-800">
+          <AlertCircle size={15} className="shrink-0 mt-0.5" />
+          <span>Saving changes re-submits your listing for admin review before it goes live again.</span>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-100 shadow-soft p-5 sm:p-7">
+          <PostFormProvider errors={errors}>
+            {step === 1 && <StepSellerType state={state} set={set} />}
+            {step === 2 && <StepListingType state={state} set={set} />}
+            {step === 3 && <StepPropertyDetails state={state} set={set} />}
+            {step === 4 && (
+              <StepLocation state={state} set={set} cities={cities}
+                localities={localities} localitiesLoading={localitiesLoading} />
             )}
-          </Fragment>
-        ))}
+            {step === 5 && <StepFeatures state={state} set={set} amenities={amenities} loading={amenitiesLoading} />}
+            {step === 6 && (
+              <StepPhotos
+                state={state} set={set}
+                existingImages={savedImages}
+                onDeleteExistingImage={deleteSavedImage}
+                onMakeExistingCover={makeSavedCover}
+                existingVideoUrl={savedVideoUrl}
+                onDeleteExistingVideo={deleteSavedVideo}
+              />
+            )}
+            {step === 7 && (
+              <StepDocuments
+                state={state} set={set}
+                existingDocuments={savedDocuments}
+                onDeleteExistingDocument={deleteSavedDocument}
+              />
+            )}
+            {step === 8 && (
+              <StepPreview
+                state={state} set={set} locality={selectedLocality} onJumpToStep={jumpTo}
+                saved={{
+                  coverUrl: cover?.url ?? null,
+                  imageCount: savedImages.length,
+                  hasVideo: !!savedVideoUrl,
+                  documentCount: savedDocuments.length,
+                }}
+              />
+            )}
+          </PostFormProvider>
+        </div>
+      </main>
+
+      <div className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-100 shadow-card">
+        <div className="max-w-3xl mx-auto px-4 pt-3.5 pb-4 flex gap-2.5">
+          {step > 1 && (
+            <button type="button" onClick={goBack} disabled={submitting}
+              className="px-7 rounded-xl border border-slate-200 bg-white text-[13px] font-bold text-slate-500 disabled:opacity-60">
+              Back
+            </button>
+          )}
+          {/* Saving is reachable from any step — an edit is usually one field,
+              and walking eight screens to change a price is not an edit flow. */}
+          {!isLast && (
+            <button type="button" onClick={save} disabled={submitting}
+              className="px-5 rounded-xl border border-brand-600 bg-white text-[13px] font-bold text-brand-600 disabled:opacity-60">
+              Save
+            </button>
+          )}
+          <button type="button" onClick={isLast ? save : goNext} disabled={submitting}
+            className={cn(
+              'flex-1 rounded-xl py-4 text-[13px] font-bold tracking-wide transition-colors disabled:opacity-90',
+              isLast ? 'bg-brand-600 hover:bg-brand-800 text-white' : 'bg-accent-400 hover:bg-accent-600 text-white',
+            )}>
+            {submitting ? submitLabel : isLast ? 'Save changes' : 'Continue'}
+          </button>
+        </div>
       </div>
 
-      <form
-        onSubmit={handleSubmit(onSubmit, () => toast.error('Please complete all required fields'))}
-        onKeyDown={e => { if (e.key === 'Enter' && step < STEPS.length - 1) e.preventDefault() }}
-      >
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 space-y-5">
-
-          {/* STEP 0: Basic info */}
-          {step === 0 && (
-            <>
-              <Field label="Listing type" error={errors.listingType?.message}>
-                <div className="flex gap-2">
-                  {(['SALE','RENT','PG'] as const).map(t => (
-                    <button key={t} type="button" onClick={() => setValue('listingType', t)}
-                      className={`flex-1 py-2.5 rounded-xl border text-sm font-medium transition-colors
-                        ${listingType === t ? 'bg-brand-600 text-white border-brand-600' : 'border-slate-200 text-slate-600 hover:border-brand-300'}`}>
-                      {t === 'SALE' ? 'Sale' : t === 'RENT' ? 'Rent' : 'PG'}
-                    </button>
-                  ))}
-                </div>
-              </Field>
-
-              <Field label="Property type" error={errors.propertyType?.message}>
-                <Controller name="propertyType" control={control} render={({ field }) => (
-                  <Select required value={field.value ?? 'APARTMENT'} onChange={field.onChange} aria-label="Property type"
-                    options={[
-                      { value: 'APARTMENT', label: 'Apartment' },
-                      { value: 'INDEPENDENT_HOUSE', label: 'Independent house' },
-                      { value: 'VILLA', label: 'Villa' },
-                      { value: 'PLOT', label: 'Plot' },
-                      { value: 'BUILDER_FLOOR', label: 'Builder floor' },
-                      { value: 'COMMERCIAL_OFFICE', label: 'Commercial office' },
-                      { value: 'COMMERCIAL_SHOP', label: 'Commercial shop' },
-                      { value: 'PG_HOSTEL', label: 'PG / Hostel' },
-                    ]} />
-                )} />
-              </Field>
-
-              <Field label="Property title" error={errors.title?.message}>
-                <input {...register('title')} placeholder="e.g. 3 BHK apartment in RS Puram with parking" className={inputCls} />
-              </Field>
-
-              <Field label="Description (optional)">
-                <textarea {...register('description')} rows={4} placeholder="Describe the property, nearby landmarks, special features..." className={inputCls + ' resize-none'} />
-              </Field>
-            </>
-          )}
-
-          {/* STEP 1: Location */}
-          {step === 1 && (
-            <>
-              <Field label="City">
-                <Select value={cityId} onChange={v => { setCityId(v); setValue('localityId', '') }}
-                  options={cities.map(c => ({ value: c.id, label: c.name }))} placeholder="Select city" aria-label="City" />
-              </Field>
-
-              <Field label="Locality / Area" error={errors.localityId?.message}>
-                <Controller name="localityId" control={control} render={({ field }) => (
-                  <Select value={field.value ?? ''} onChange={field.onChange} disabled={!cityId}
-                    options={localities.map(l => ({ value: l.id, label: l.name }))} placeholder="Select locality" aria-label="Locality" />
-                )} />
-              </Field>
-
-              <Field label="Full address" error={errors.addressLine?.message}>
-                <textarea {...register('addressLine')} rows={2} placeholder="Flat no, street name, landmark..." className={inputCls + ' resize-none'} />
-              </Field>
-
-              <Field label="Pin location on map (optional)">
-                <LocationPicker
-                  lat={latitude ?? null}
-                  lng={longitude ?? null}
-                  onChange={(lat, lng, address) => {
-                    setValue('latitude', lat)
-                    setValue('longitude', lng)
-                    if (address) setValue('addressLine', address, { shouldValidate: true })
-                  }}
-                />
-              </Field>
-            </>
-          )}
-
-          {/* STEP 2: Details */}
-          {step === 2 && (
-            <>
-              <div className="grid grid-cols-2 gap-4">
-                <Field label="Price (₹)" error={errors.price?.message}>
-                  <input type="number" {...register('price', { valueAsNumber: true })} placeholder="e.g. 5000000" className={inputCls} />
-                </Field>
-                <Field label="Price unit">
-                  <Controller name="priceUnit" control={control} render={({ field }) => (
-                    <Select required value={field.value ?? 'TOTAL'} onChange={field.onChange} aria-label="Price unit"
-                      options={[
-                        { value: 'TOTAL', label: 'Total price' },
-                        { value: 'PER_MONTH', label: 'Per month' },
-                        { value: 'PER_SQFT', label: 'Per sqft' },
-                      ]} />
-                  )} />
-                </Field>
-              </div>
-
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" {...register('priceNegotiable')} className="accent-brand-600 w-4 h-4 rounded" />
-                <span className="text-sm text-slate-600">Price is negotiable</span>
-              </label>
-
-              <div className="grid grid-cols-2 gap-4">
-                <Field label="Bedrooms">
-                  <Controller name="bedrooms" control={control} defaultValue={0} render={({ field }) => (
-                    <Select required value={String(field.value ?? 0)} onChange={v => field.onChange(Number(v))} aria-label="Bedrooms"
-                      options={[0,1,2,3,4,5,6,7,8].map(n => ({ value: String(n), label: String(n) }))} />
-                  )} />
-                </Field>
-                <Field label="Bathrooms">
-                  <Controller name="bathrooms" control={control} defaultValue={1} render={({ field }) => (
-                    <Select required value={String(field.value ?? 1)} onChange={v => field.onChange(Number(v))} aria-label="Bathrooms"
-                      options={[1,2,3,4,5].map(n => ({ value: String(n), label: String(n) }))} />
-                  )} />
-                </Field>
-              </div>
-
-              <Field label="Area (sqft)" error={errors.areaSqft?.message}>
-                <input type="number" {...register('areaSqft', { valueAsNumber: true })} placeholder="e.g. 1200" className={inputCls} />
-              </Field>
-
-              <Field label="Furnishing">
-                <Controller name="furnishing" control={control} render={({ field }) => (
-                  <Select required value={field.value ?? 'UNFURNISHED'} onChange={field.onChange} aria-label="Furnishing"
-                    options={[
-                      { value: 'UNFURNISHED', label: 'Unfurnished' },
-                      { value: 'SEMI_FURNISHED', label: 'Semi-furnished' },
-                      { value: 'FULLY_FURNISHED', label: 'Fully furnished' },
-                    ]} />
-                )} />
-              </Field>
-
-              {(listingType === 'RENT' || listingType === 'PG') && (
-                <Field label="Preferred tenant">
-                  <div className="grid grid-cols-2 gap-2">
-                    {TENANT_OPTIONS.map(t => (
-                      <button key={t.value} type="button" onClick={() => setValue('preferredTenant', t.value)}
-                        className={`py-2.5 rounded-xl border text-sm font-medium transition-colors
-                          ${preferredTenant === t.value ? 'bg-brand-600 text-white border-brand-600' : 'border-slate-200 text-slate-600 hover:border-brand-300'}`}>
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                </Field>
-              )}
-
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" {...register('parkingAvailable')} className="accent-brand-600 w-4 h-4 rounded" />
-                <span className="text-sm text-slate-600">Parking available</span>
-              </label>
-            </>
-          )}
-
-          {/* STEP 3: Photos */}
-          {step === 3 && (
-            <div className="space-y-5">
-              <p className="text-sm text-slate-500">Manage photos for your listing. First photo will be the cover image.</p>
-
-              {/* Existing images */}
-              {existingImages.length > 0 && (
-                <div>
-                  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide mb-2">Current photos</p>
-                  <div className="grid grid-cols-4 gap-2">
-                    {existingImages.map((img, i) => (
-                      <div key={img.id} className="relative aspect-square rounded-xl overflow-hidden bg-slate-100">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={img.url} alt="" loading="lazy" className="w-full h-full object-cover" />
-                        {(img.isPrimary || i === 0) && (
-                          <span className="absolute bottom-1 left-1 bg-brand-600 text-white text-xs px-1.5 py-0.5 rounded">Cover</span>
-                        )}
-                        <button type="button" onClick={() => handleDeleteExistingImage(img.id)}
-                          className="absolute top-1 right-1 bg-white rounded-full p-0.5 shadow hover:bg-red-50 transition-colors">
-                          <X size={12} className="text-slate-600" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Upload new */}
-              {existingImages.length + newImages.length < 20 && (
-                <div>
-                  {existingImages.length > 0 && <p className="text-xs font-medium text-slate-500 uppercase tracking-wide mb-2">Add more photos</p>}
-                  <label className="block border-2 border-dashed border-slate-200 rounded-2xl p-6 text-center cursor-pointer hover:border-brand-300 transition-colors">
-                    <Upload size={24} className="mx-auto text-slate-300 mb-2" />
-                    <p className="text-sm text-slate-500">Click to upload photos</p>
-                    <p className="text-xs text-slate-400 mt-1">JPEG, PNG or WebP — max 10MB each</p>
-                    <input type="file" accept="image/*" multiple className="hidden" onChange={handleNewImageDrop} />
-                  </label>
-                </div>
-              )}
-
-              {/* New image previews */}
-              {newImages.length > 0 && (
-                <div>
-                  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide mb-2">New photos (will be uploaded on save)</p>
-                  <div className="grid grid-cols-4 gap-2">
-                    {newImagePreviews.map((url, i) => (
-                      <div key={i} className="relative aspect-square rounded-xl overflow-hidden bg-slate-100">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={url} alt="" className="w-full h-full object-cover" />
-                        <button type="button" onClick={() => setNewImages(prev => prev.filter((_, j) => j !== i))}
-                          className="absolute top-1 right-1 bg-white rounded-full p-0.5 shadow">
-                          <X size={12} className="text-slate-600" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {existingImages.length === 0 && newImages.length === 0 && (
-                <p className="text-xs text-slate-400 text-center py-2">No photos yet. Add at least one to improve visibility.</p>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Navigation */}
-        <div className="flex gap-3 mt-6">
-          {step > 0 && (
-            <button type="button" onClick={() => setStep(s => s - 1)}
-              className="flex-1 border border-slate-200 text-slate-700 py-2.5 rounded-xl text-sm font-medium hover:bg-slate-50 transition-colors">
-              ← Back
-            </button>
-          )}
-          {step < STEPS.length - 1 ? (
-            <button type="button" onClick={async () => {
-              const stepFields: Record<number, (keyof FormData)[]> = {
-                0: ['title', 'listingType', 'propertyType'],
-                1: ['localityId', 'addressLine'],
-                2: ['price', 'areaSqft'],
-              }
-              const valid = await trigger(stepFields[step] ?? [])
-              if (valid) setStep(s => s + 1)
-            }}
-              className="flex-1 bg-brand-600 text-white py-2.5 rounded-xl text-sm font-medium hover:bg-brand-800 transition-colors">
-              Continue →
-            </button>
-          ) : (
-            <button type="button" disabled={loading}
-              onClick={() => handleSubmit(onSubmit, () => toast.error('Please complete all required fields'))()}
-              className="flex-1 bg-accent-400 hover:bg-accent-600 text-white py-2.5 rounded-xl text-sm font-medium transition-colors disabled:opacity-60">
-              {loading ? 'Saving...' : 'Save changes'}
-            </button>
-          )}
-        </div>
-      </form>
+      <ConfirmDialog
+        open={leaveOpen}
+        tone="danger"
+        title="Leave without saving?"
+        message="Any edits you have made on this page will be lost. Photos, videos and documents you removed are already gone."
+        confirmLabel="Leave"
+        cancelLabel="Keep editing"
+        onConfirm={() => { setLeaveOpen(false); router.push('/dashboard') }}
+        onClose={() => setLeaveOpen(false)}
+      />
     </div>
   )
+}
+
+/** API error message if present, else plain-Error message (buildCreateRequest throws those). */
+function extractError(e: unknown): string | null {
+  if (typeof e === 'object' && e && 'response' in e) {
+    const r = (e as { response?: { data?: { message?: string; fieldErrors?: Record<string, string> } } }).response
+    return r?.data?.message ?? (r?.data?.fieldErrors ? Object.values(r.data.fieldErrors)[0] : null) ?? null
+  }
+  if (e instanceof Error && e.message) return e.message
+  return null
 }

@@ -27,7 +27,7 @@ export default function PropertyCarousel({ properties }: { properties: PropertyC
       <div ref={trackRef} className="flex gap-5 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {properties.map(p => (
           <div key={p.id} className="snap-start shrink-0 w-[85%] sm:w-[calc(50%-10px)] lg:w-[calc(33.333%-14px)]">
-            <PropertyCard property={p} />
+            <PropertyCard property={p} variant="classic" />
           </div>
         ))}
       </div>

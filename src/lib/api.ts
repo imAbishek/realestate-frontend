@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { useAuthStore } from '@/store/authStore'
-import type { AuthResponse, LoginRequest, RegisterRequest, PropertyCard, PropertyDetail, SearchParams, Page, City, Locality, InquiryRequest, DocumentDownload, SiteVisitBooking, BookSiteVisitRequest } from '@/types'
+import type { Amenity, AuthResponse, Me, UpdateMeRequest, PropertyImage, LoginRequest, RegisterRequest, PropertyCard, PropertyDetail, SearchParams, Page, City, Locality, InquiryRequest, DocumentDownload, SiteVisitBooking, BookSiteVisitRequest } from '@/types'
 
 const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api',
@@ -73,6 +73,41 @@ export const propertyApi = {
     return api.post(`/properties/${id}/images`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
   },
   deleteImage: (propertyId: string, imageId: string) => api.delete(`/properties/${propertyId}/images/${imageId}`),
+  /** Promote an image already on the listing to cover (regression #90). */
+  setPrimaryImage: (propertyId: string, imageId: string) =>
+    api.patch<PropertyImage>(`/properties/${propertyId}/images/${imageId}/primary`),
+  uploadVideo: (id: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    // A 50 MB walkthrough on a domestic uplink outlives the default timeout.
+    return api.post<{ videoUrl: string }>(`/properties/${id}/video`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 180_000,
+    })
+  },
+  deleteVideo: (id: string) => api.delete(`/properties/${id}/video`),
+  // docType/label ride as query params, not form fields — that is what the
+  // controller binds (@RequestParam), and the mobile client sends them the same way.
+  uploadDocument: (
+    id: string,
+    file: File,
+    docType: 'FMB_SKETCH' | 'EC' | 'PATTA' | 'APPROVAL_LETTER' | 'OTHER',
+    label?: string,
+  ) => {
+    const form = new FormData()
+    form.append('file', file)
+    const qs = new URLSearchParams({ docType })
+    if (label) qs.append('label', label)
+    return api.post(`/properties/${id}/documents?${qs.toString()}`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+  deleteDocument: (id: string, documentId: string) => api.delete(`/properties/${id}/documents/${documentId}`),
+}
+
+// ── Account self-service ────────────────────────────────────
+export const usersApi = {
+  me:       ()                      => api.get<Me>('/users/me'),
+  updateMe: (data: UpdateMeRequest) => api.patch<Me>('/users/me', data),
 }
 
 // ── Search support ──────────────────────────────────────────
@@ -80,7 +115,7 @@ export const searchApi = {
   cities:       ()               => api.get<City[]>('/search/cities'),
   localities:   (cityId: string) => api.get<Locality[]>('/search/localities', { params: { cityId } }),
   autocomplete: (q: string)      => api.get<Locality[]>('/search/autocomplete', { params: { q } }),
-  amenities:    ()               => api.get<{ id: string; name: string; category: string }[]>('/search/amenities'),
+  amenities:    ()               => api.get<Amenity[]>('/search/amenities'),
 }
 
 // ── Favorites (saved properties) ────────────────────────────

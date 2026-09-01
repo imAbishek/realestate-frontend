@@ -60,7 +60,7 @@ export default function DashboardPage() {
         {/* Header */}
         <div className="flex items-center justify-between mb-8 flex-wrap gap-4">
           <div>
-            <h1 className="text-2xl font-semibold text-slate-900">My listings</h1>
+            <h1 className="text-2xl font-bold text-slate-900">My listings</h1>
             <p className="text-slate-500 text-sm mt-1">Welcome back, {user?.name.split(' ')[0]}</p>
             <div className="w-8 h-[3px] rounded bg-accent-400 mt-3" />
           </div>
@@ -79,7 +79,7 @@ export default function DashboardPage() {
           ].map(stat => (
             <Card key={stat.label} className="p-4">
               <p className="text-xs text-slate-500 mb-1">{stat.label}</p>
-              <p className="text-2xl font-semibold text-slate-900">{stat.value}</p>
+              <p className="text-2xl font-extrabold text-brand-600">{stat.value}</p>
             </Card>
           ))}
         </div>
@@ -87,7 +87,7 @@ export default function DashboardPage() {
         {/* Listings table */}
         <Card className="overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100">
-            <h2 className="text-sm font-medium text-slate-700">All listings</h2>
+            <h2 className="text-sm font-bold text-slate-900">All listings</h2>
           </div>
 
           {loading ? (
@@ -128,7 +128,7 @@ export default function DashboardPage() {
 
                     {/* Info */}
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-800 truncate">{property.title}</p>
+                      <p className="text-sm font-bold text-slate-900 truncate">{property.title}</p>
                       <p className="text-xs text-slate-400 mt-0.5">
                         {property.localityName}, {property.cityName} · {LISTING_TYPE_LABELS[property.listingType]} · {formatPrice(property.price, property.priceUnit)}
                       </p>

@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation'
 import {
   MapPin, Bed, Bath, Maximize2, Car, Layers, BadgeCheck, Eye, MessageCircle,
-  Ruler, Droplets, Compass, ShieldCheck,
+  Ruler, Droplets, Compass, ShieldCheck, Star, Tag,
 } from 'lucide-react'
 import { propertyApi } from '@/lib/api'
 import PropertyCard from '@/components/property/PropertyCard'
@@ -11,6 +11,8 @@ import PropertyGallery from '@/components/property/PropertyGallery'
 import PropertyLocationMap from '@/components/map/PropertyLocationMap'
 import Card from '@/components/ui/Card'
 import Badge, { type BadgeTone } from '@/components/ui/Badge'
+import SectionHeading from '@/components/property/SectionHeading'
+import { amenityIcon } from '@/lib/amenityIcons'
 import {
   formatPrice, LISTING_TYPE_LABELS, PROPERTY_TYPE_LABELS, FURNISHING_LABELS, yesNo,
   LISTED_BY_LABELS, APPROVAL_AUTHORITY_LABELS, OWNERSHIP_TYPE_LABELS,
@@ -128,7 +130,7 @@ export default async function PropertyDetailPage({ params }: Props) {
   const isPromoter = property.listedBy === 'PROMOTER'
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-8">
+    <div className="max-w-7xl mx-auto px-4 py-8 pb-24 lg:pb-8">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
 
         {/* Left */}
@@ -143,25 +145,47 @@ export default async function PropertyDetailPage({ params }: Props) {
             </div>
           </PropertyGallery>
 
-          {/* Title & price */}
+          {/* Title & price — price leads, as it does on the app's detail screen */}
           <div>
             <div className="flex items-start justify-between gap-4 flex-wrap">
-              <div>
-                <h1 className="text-2xl font-semibold text-slate-900 mb-1">{property.title}</h1>
+              <div className="min-w-0">
+                <h1 className="text-2xl font-bold text-slate-900 mb-1">{property.title}</h1>
                 <p className="flex items-center gap-1.5 text-slate-500 text-sm">
-                  <MapPin size={14} />
+                  <MapPin size={14} className="shrink-0" />
                   {property.addressLine ?? `${property.localityName}, ${property.cityName}`}
                 </p>
               </div>
-              <div className="text-right">
-                <p className="text-3xl font-bold text-brand-600">{formatPrice(property.price, property.priceUnit)}</p>
-                {property.priceNegotiable && <span className="text-xs text-green-600 font-medium">Negotiable</span>}
+              <div className="text-right shrink-0">
+                <p className="text-3xl font-extrabold text-brand-600">{formatPrice(property.price, property.priceUnit)}</p>
+                {property.priceNegotiable && <span className="text-xs text-accent-600 font-semibold">Negotiable</span>}
               </div>
             </div>
+
+            {/* Brand-tint chips — the same pair the app's result card carries */}
+            <div className="flex flex-wrap gap-1.5 mt-3">
+              {property.isVerified && (
+                <span className="inline-flex items-center gap-1 bg-brand-50 text-brand-600 text-[11px] font-medium px-2.5 py-1 rounded-md">
+                  <ShieldCheck size={13} />Verified
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1 bg-brand-50 text-brand-600 text-[11px] font-medium px-2.5 py-1 rounded-md">
+                <Tag size={13} />{PROPERTY_TYPE_LABELS[property.propertyType]}
+              </span>
+              {property.listedBy && (
+                <span className="inline-flex items-center gap-1 bg-brand-50 text-brand-600 text-[11px] font-medium px-2.5 py-1 rounded-md">
+                  <BadgeCheck size={13} />{LISTED_BY_LABELS[property.listedBy]}
+                </span>
+              )}
+              {property.isFeatured && (
+                <span className="inline-flex items-center gap-1 bg-accent-400 text-white text-[11px] font-semibold px-2.5 py-1 rounded-md">
+                  <Star size={12} fill="currentColor" />Featured
+                </span>
+              )}
+            </div>
+
             <div className="flex items-center gap-4 mt-3 text-xs text-slate-400">
               <span className="flex items-center gap-1"><Eye size={12} />{property.viewsCount} views</span>
               <span className="flex items-center gap-1"><MessageCircle size={12} />{property.inquiryCount} inquiries</span>
-              {property.isVerified && <span className="flex items-center gap-1 text-brand-600"><BadgeCheck size={12} />Verified listing</span>}
             </div>
           </div>
 
@@ -182,7 +206,7 @@ export default async function PropertyDetailPage({ params }: Props) {
               range request until they actually press play. */}
           {property.videoUrl && (
             <Card className="p-5">
-              <h2 className="text-sm font-semibold text-slate-700 mb-4">Property walkthrough</h2>
+              <SectionHeading>Property walkthrough</SectionHeading>
               <video
                 controls
                 preload="metadata"
@@ -200,7 +224,7 @@ export default async function PropertyDetailPage({ params }: Props) {
 
           {/* Property details (branched) */}
           <Card className="p-5">
-            <h2 className="text-sm font-semibold text-slate-700 mb-4">Property details</h2>
+            <SectionHeading>Property details</SectionHeading>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-4">
               {specs.map(s => (
                 <div key={s.label}>
@@ -214,9 +238,7 @@ export default async function PropertyDetailPage({ params }: Props) {
           {/* Location map — only when the listing has coordinates */}
           {property.latitude != null && property.longitude != null && (
             <Card className="p-5">
-              <h2 className="text-sm font-semibold text-slate-700 mb-4 flex items-center gap-2">
-                <MapPin size={15} className="text-brand-500" /> Location
-              </h2>
+              <SectionHeading icon={MapPin}>Location</SectionHeading>
               <PropertyLocationMap lat={property.latitude} lng={property.longitude} label={property.title} />
               <p className="text-xs text-slate-400 mt-2">{property.addressLine ?? `${property.localityName}, ${property.cityName}`}</p>
             </Card>
@@ -225,9 +247,7 @@ export default async function PropertyDetailPage({ params }: Props) {
           {/* Promoter / builder */}
           {isPromoter && (property.promoterProjectName || property.promoterReraId) && (
             <Card className="p-5">
-              <h2 className="text-sm font-semibold text-slate-700 mb-4 flex items-center gap-2">
-                <ShieldCheck size={15} className="text-brand-500" /> About the promoter
-              </h2>
+              <SectionHeading icon={ShieldCheck}>About the promoter</SectionHeading>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-4">
                 {property.promoterProjectName && <div><p className="text-xs text-slate-400">Project</p><p className="text-sm font-medium text-slate-800">{property.promoterProjectName}</p></div>}
                 {property.promoterReraId && <div><p className="text-xs text-slate-400">RERA ID</p><p className="text-sm font-medium text-slate-800">{property.promoterReraId}</p></div>}
@@ -241,17 +261,28 @@ export default async function PropertyDetailPage({ params }: Props) {
           {/* Description */}
           {property.description && (
             <div>
-              <h2 className="text-base font-semibold text-slate-800 mb-3">About this property</h2>
+              <SectionHeading size="lg">About this property</SectionHeading>
               <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">{property.description}</p>
             </div>
           )}
 
-          {/* Amenities */}
+          {/* Amenities — one distinct icon each (see lib/amenityIcons.ts); a grid
+              of identical checkmarks is a list of words, not something scannable. */}
           {property.amenities.length > 0 && (
             <div>
-              <h2 className="text-base font-semibold text-slate-800 mb-3">Amenities</h2>
-              <div className="flex flex-wrap gap-2">
-                {property.amenities.map(a => <Badge key={a.id} tone="brand">{a.name}</Badge>)}
+              <SectionHeading size="lg">Amenities</SectionHeading>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                {property.amenities.map(a => {
+                  const Icon = amenityIcon(a.iconKey)
+                  return (
+                    <div key={a.id} className="flex items-center gap-2.5 bg-white border border-slate-100 rounded-xl px-3 py-2.5">
+                      <span className="w-8 h-8 shrink-0 grid place-items-center rounded-full bg-brand-50">
+                        <Icon size={16} className="text-brand-600" />
+                      </span>
+                      <span className="text-[13px] font-medium text-slate-800 truncate">{a.name}</span>
+                    </div>
+                  )
+                })}
               </div>
             </div>
           )}
@@ -270,11 +301,15 @@ export default async function PropertyDetailPage({ params }: Props) {
                 <p className="text-xs text-slate-400 capitalize">{property.owner.role === 'AGENT' ? 'Verified agent' : 'Owner'}</p>
               </div>
             </div>
-            <ContactActions
-              ownerPhone={property.owner.phone}
-              propertyId={property.id}
-              propertyTitle={property.title}
-            />
+            {/* The phone-width copy lives in the sticky bar below, so this one
+                only exists once the sidebar is actually beside the content. */}
+            <div className="hidden lg:block">
+              <ContactActions
+                ownerPhone={property.owner.phone}
+                propertyId={property.id}
+                propertyTitle={property.title}
+              />
+            </div>
           </Card>
 
           {/* Inquiry */}
@@ -285,10 +320,20 @@ export default async function PropertyDetailPage({ params }: Props) {
         </div>
       </div>
 
+      {/* Sticky action bar — phone widths only, mirroring the app's detail screen */}
+      <div className="lg:hidden">
+        <ContactActions
+          variant="bar"
+          ownerPhone={property.owner.phone}
+          propertyId={property.id}
+          propertyTitle={property.title}
+        />
+      </div>
+
       {/* Similar */}
       {similar.length > 0 && (
         <div className="mt-12">
-          <h2 className="text-xl font-semibold text-slate-800 mb-5">Similar properties</h2>
+          <SectionHeading size="lg">Similar properties</SectionHeading>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {similar.map(p => <PropertyCard key={p.id} property={p} />)}
           </div>

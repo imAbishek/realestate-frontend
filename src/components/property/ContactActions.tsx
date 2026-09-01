@@ -24,9 +24,15 @@ const schema = z.object({
 type FormData = z.infer<typeof schema>
 
 export default function ContactActions({
-  ownerPhone, propertyId, propertyTitle,
+  ownerPhone, propertyId, propertyTitle, variant = 'panel',
 }: {
   ownerPhone: string | null; propertyId: string; propertyTitle: string
+  /**
+   * 'panel' is the stacked block in the sidebar. 'bar' is the phone-width
+   * sticky footer, which is where the app puts these three actions — on a small
+   * screen the sidebar sits below the fold and the buttons may as well not exist.
+   */
+  variant?: 'panel' | 'bar'
 }) {
   const { user, isLoggedIn, _hasHydrated } = useAuthStore()
   const [open, setOpen] = useState(false)
@@ -78,23 +84,27 @@ export default function ContactActions({
 
   const inputCls = 'w-full px-3 py-2 text-sm border border-slate-200 rounded-xl outline-none focus:border-brand-400'
 
+  const bar = variant === 'bar'
+
   return (
-    <div className="space-y-2.5">
+    <div className={bar
+      ? 'fixed bottom-0 inset-x-0 z-40 flex items-center gap-2 bg-white border-t border-slate-100 shadow-card px-4 py-3'
+      : 'space-y-2.5'}>
       {fullPhone && (
-        <div className="grid grid-cols-2 gap-2">
+        <div className={bar ? 'contents' : 'grid grid-cols-2 gap-2'}>
           <a href={`tel:+${fullPhone}`}
-            className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl border border-brand-600 text-brand-700 text-sm font-medium hover:bg-brand-50 transition-colors">
+            className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl border border-brand-600 text-brand-700 text-sm font-medium hover:bg-brand-50 transition-colors">
             <Phone size={15} /> Call
           </a>
           <button type="button" onClick={whatsapp}
-            className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl border text-sm font-medium transition-colors"
+            className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl border text-sm font-medium transition-colors"
             style={{ borderColor: '#25D366', color: '#1ba952' }}>
             <MessageCircle size={15} /> WhatsApp
           </button>
         </div>
       )}
       <button type="button" onClick={openSheet}
-        className="w-full flex items-center justify-center gap-1.5 bg-brand-600 hover:bg-brand-800 text-white py-2.5 rounded-xl text-sm font-medium transition-colors">
+        className={`${bar ? 'flex-1' : 'w-full'} flex items-center justify-center gap-1.5 bg-brand-600 hover:bg-brand-800 text-white py-2.5 rounded-xl text-sm font-medium transition-colors`}>
         <CalendarCheck size={15} /> Book visit
       </button>
 
