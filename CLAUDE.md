@@ -78,7 +78,9 @@ src/
 ## Important architecture notes
 - ConditionalShell wraps all pages — hides Navbar/Footer on /admin/* automatically
 - Admin layout.tsx provides the dark sidebar shell for all /admin/* pages
-- Axios baseURL: browser → '/api' (proxied by Next.js), server → full URL
+- Axios `baseURL` = `NEXT_PUBLIC_API_URL` (the **full** backend URL) in **both** browser and server — there is **no** Next.js `/api` rewrite/proxy. The browser therefore calls the backend cross-origin, which makes `CORS_ORIGINS` on Railway load-bearing: it is an exact-match list, and an origin missing from it gets a 403 `Invalid CORS request` even on `permitAll` endpoints (a `no Origin` curl still returning 200 is the tell that the server is fine)
+- The response interceptor auto-refreshes on 401 via `POST /auth/refresh-token`, retries the original request **once** (`_retry` flag), and on failure calls `logout()` + hard-redirects to `/auth/login`
+- Store fields are `user` / `accessToken` / `refreshToken` / `isLoggedIn` — there is no `token` or `isAuthenticated`
 - authStore has _hasHydrated flag — check before showing auth-dependent UI
 - Inquiry endpoint: POST /properties/{id}/inquiries (not /inquiries)
 - Reset password: requires email + otp + newPassword (three fields)
